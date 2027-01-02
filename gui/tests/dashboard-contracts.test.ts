@@ -157,6 +157,39 @@ test("injection writes consume the server's model-clear normalization", () => {
 
 test("Dashboard sync surfaces native subagent default warnings", async () => {
   const sections = await Bun.file(new URL("../src/pages/dashboard-overview-sections.tsx", import.meta.url)).text();
+  const { afterOfferSync, useCapWarning } = await import("../src/pages/dashboard-settings");
+  const prior = Symbol();
+  const latest = Symbol();
+  const restored = { refreshOutcome: "committed", catalogRefreshPending: false } as const;
+  expect(afterOfferSync(prior, prior, { refreshOutcome: "committed" })).toBe(prior);
+  expect(afterOfferSync(prior, prior, { ...restored, catalogRefreshPending: true })).toBe(prior);
+  expect(afterOfferSync(prior, prior, { ...restored, refreshOutcome: "refused" })).toBe(prior);
+  expect(afterOfferSync(latest, prior, restored)).toBe(latest);
+  expect(afterOfferSync(prior, prior, restored)).toBeUndefined();
+
+  const { installDom } = await import("./helpers/dom-harness");
+  const { createElement, act } = await import("react");
+  const dom = installDom({ createHost: true });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.host);
+  function Cap({ base, target }: { base: string; target: string }) {
+    const [warning, update] = useCapWarning(base, target);
+    return createElement("button", { onClick: () => update(warning ? undefined : Symbol()) }, warning ? "pending" : "clear");
+  }
+  async function visit(base: string, target: string) {
+    await act(async () => { root.render(null); });
+    await act(async () => { root.render(createElement(Cap, { base, target })); });
+    return dom.host.textContent;
+  }
+  try {
+    expect(await visit("/a", "home")).toBe("clear");
+    await act(async () => { dom.host.querySelector("button")!.click(); });
+    expect(await visit("/a", "other")).toBe("clear");
+    expect(await visit("/b", "home")).toBe("clear");
+    expect(await visit("/a", "home")).toBe("pending");
+    await act(async () => { dom.host.querySelector("button")!.click(); });
+    expect(await visit("/a", "home")).toBe("clear");
+  } finally { await dom.teardown(root); }
   expect(sections).toContain("syncResult.nativeSubagentDefaultsWarning");
   expect(sections).toContain('"notice-warn"');
   expect(sections).toContain("<IconAlert />");
